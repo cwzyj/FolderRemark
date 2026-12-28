@@ -1,31 +1,14 @@
-# AGENTS.md — AI 编程助手快速上手指南（省 token 最小阅读路径）
+# FolderRemark — Agent 接手入口
 
-> 给接手本项目改代码的 AI / 开发者：先读这一页，再只读你要改的那 1–2 个模块文件，不必通读整个仓库。
+开发或 AI 接手本项目：先读 `开发速查.md`（硬约束 + 一键命令 + 按任务路由 + 源码地图 + 文档维护协议），再按任务读 `开发速查/` 下对应专题：`架构与模块.md`、`UI与交互标准.md`、`工程规范.md`、`历史与避坑.md`、`版本与发布.md`。历史记录只在 `开发速查/变更日志.md`；`开发速查/_旧版全文归档.md` 仅考古，禁止照抄；`HANDOFF.md` 是重定向指针，不再写新内容。
 
-## 1. 不可违背的硬约束
-
-1. **纯 Rust + Win32 / GDI+，零第三方 crate**：不使用 Cargo 外部依赖，不引入 Python/C# 作为产品代码；FFI 集中在 `源码/src/win32.rs`（`raw-dylib`）。
-2. **垂直做备注，不替代文件管理器**：只读写目标文件夹 `desktop.ini`（UTF-16LE BOM）的 `InfoTip`（≤512 字），无损保留同文件其他键值；绝不移动、重命名或删除用户的文件/文件夹。
-3. **配置只写当前用户注册表**：`HKCU\Software\FolderRemark`（`registry.rs`）。
-4. **中文路径与 UTF-8 编码**：源码文件统一 UTF-8（`.rs` LF，`.cmd` CRLF）。源码中保留中文 UI 文案，英文通过 `i18n.rs` 的 `tr()` 词条映射。
-
-## 2. 最小阅读路径（省 token 关键）
-
-- **模块地图**：见 [`说明.md`](说明.md) 中的「模块地图」表——按「想改的功能」直接定位到唯一对应的 `源码/src/*.rs`。
-- **入口与挂载**：[`源码/src/main.rs`](源码/src/main.rs)（CLI 参数分发与模块挂载）。
-- **测试与验证**：改完运行 `源码/test.cmd`（`rustc --test` 直接编译，无需 Cargo；当前 42 项单测须全部通过）。
-- **新文案**：在 `源码/src/i18n.rs` 添加中英对应词条，业务代码里用 `tr(...)` 获取。
-- **新设置项**：在 `consts.rs` 定义键名常量，用 `registry.rs` 的读写辅助持久化。
-
-## 3. 构建与产物约定
-
-- 构建脚本：`源码/build.cmd`（主程序，自动查找 SDK `rc.exe` 嵌入 `icon.ico`；缺图标时也能编译）、`源码/ctx/build_ctx.cmd`（现代右键菜单 `FolderRemarkContext.dll`）。
-- `.gitignore` 已排除所有 `*.exe`、`*.dll`、`*.msix`、`*.zip` 编译产物；二进制发布包走 GitHub Releases（见 `.github/workflows/release.yml`）。
-- 版本检查逻辑在 `src/update.rs`，读取仓库根目录 `VERSION`；修改版本号时同步修改 `src/consts.rs` 的 `APP_VERSION` 与根目录 `VERSION`。
-
-## 4. 常见踩坑提醒
-
-- **不要在已打开的 GDI+ `GpGraphics` 画布上混调原生 GDI（DIB/`AlphaBlend` 贴图）**：会出现表面缓存不同步、圆角黑边和残块。圆角统一走 `theme.rs` 的纯 GDI+ 路径池绘制。
-- **深浅色交叉淡化期间内嵌 `EDIT` 背景**：搜索框（`ov_search_proc` 的 `WM_ERASEBKGND`）必须用当前插值色显式填充，并在主窗绘制中按 `THEME_PERMILLE` 变化局部刷新，否则浅→深或深→浅切换后会定格起始底色。
-- **性能基准测试**：`FolderRemark.exe --bench` 结束时用 `ExitProcess(0)` 退出（跳过 CRT atexit / GDI+ 清理互斥挂起）。
-- **测试写备注**：只在系统临时目录自建测试文件夹（参考 `tests.rs` 中的临时目录隔离测试），测完恢复属性并清理目录。
+- **纯 Rust 零第三方依赖**（`rustc + rust-lld + raw-dylib`），不用 Cargo、不建 `Cargo.toml`、不用 Python；只做文件夹备注垂直功能；主程序不做 Arke 适配。
+- **当前结构**：主界面 `源码\src\redesign\`；主窗 `wnd.rs` + `wnd/`（`config_edits` 管顶层搜索 EDIT）；悬停卡 `hover.rs` + `hover/01..07_*.rs`；配置唯一入口 `config.rs`；动作/换肤入口 `actions_kernel.rs` + `actions_kernel/`（旧 `src\actions` 是 ACL 不可读残留，勿引用）；备注核心 `ini/` + `noteindex/` + `backup/plan.rs`；渲染 `glass/` + `theme/`（统一 PArgb 画布、整窗背景直写、图层/精灵/文字贴片缓存、换肤烘焙、弹簧运动核 `reveal/reveal_spring.rs`、极光边缘光/径向层表环带 `reveal_ring.rs` + `reveal_ring/{lut,radial,tests}.rs`，旧 `back_dc/back_bmp`/`capture_back` 已删除）；字体规格唯一表在 `state/scale.rs::UI_FONT_SPECS`（Noto Sans SC Medium/Bold 优先、回退雅黑）。；测试 `tests.rs` + `tests/*.rs`（当前 102 项）。
+- **规则表统一调度**：`PAGE_IMPLS`、`PAGE_RULES`、`PILL_RULES`、`ROW_RULES`（说明列 `DescFn`，无 `RowDescRule`）、`SPECS`、`MAT_LIGHT/MAT_DARK` + `BORDER_RULES` 全部静态声明、按枚举判别值直索引；新增枚举变体必须加表项并过 `tests/rules.rs`。
+- **门禁**：文件 ≤300 行、同类组件统一抽象、生产路径 `.unwrap()/.expect()` 为 0；改完先 `cmd /c dev.cmd check`（5/5），再只跑相关定向测试，不全量跑。
+- **测试与自测偏好**：① 只跑与改动相关的定向测试/编译检查；② UI/交互由 AI 自己用 `--ui-audit` + 轻量实机自测，不推给用户验收；③ 测后恢复偏好 `DarkMode=0`、`GlassMode=1`、`GlassOpacity=25`、`MainWinW=974`、`MainWinH=580`、`Topmost=0`，清临时进程/目录。
+- **写入边界**：写备注只走 `note_apply`（pending 事务 + 每目录 40 条撤销）；设置读写只走 `config.rs`，别处禁止出现 `SETTINGS_SUBKEY`。
+- **部署铁律**：`应用\` 严格 7 项白名单（`Assets`、`ContextMenu`、`ContextMenu.msix`、`FolderRemark.exe`、`FolderRemarkContext.dll`、`install_context_menu.cmd`、`uninstall_context_menu.cmd`）；旧 exe 只能同盘移到 `FolderRemarkDeployStash\`，绝不留在 `应用\`；zip 只含这 7 项且不套顶层目录；不重命名/移动 `应用\` 与 `插件\ArkeNoteHint\`；部署后核对 PID 路径/哈希与无弹窗。
+- **关键 UI 红线**：新版 redesign 左锚定/右控件吸右/中间弹性，动作条单行不折行；步进器统一 `stepper.rs`；`WM_SIZE` 全帧同步、**绝不 UpdateWindow 后 ValidateRect**；`WM_PAINT` 整客户区 `BitBlt`；Acrylic 主窗搜索框必须是归属主窗的顶层 `WS_POPUP|WS_EX_TOOLWINDOW` EDIT，经 `wnd::place_popup_edit` 定位并在 owner 不可见/最小化时强制隐藏；`draw_ui` 首笔整窗背景直写覆盖（`fill_bg_glass`/`fill_bg_opaque`），无清屏/后备缓冲；换肤搜索框烘焙事务：主题翻转前预创建全部空区域并 `bRedraw=false` 统一隐藏真实 EDIT（失败整批回滚），主题翻转后用 `WM_PRINTCLIENT(0x0318, PRF_CLIENT|PRF_ERASEBKGND)` 离屏烘焙新主题（**空区域 EDIT 禁用 `PrintWindow`：会拷贝旧窗口表面**），动画中再次切换走同帧对可逆重定向（逻辑目标立即翻转，弹簧 `rebase` 保留当前位移与径向速度只翻目标，不抓屏不重画不重烘焙），正向收尾恢复完整圆角 `bRedraw=1` 并刷新、反向收尾按最终逻辑主题同步系统外观并重画干净整帧。玻璃画布整窗背景与实心矩形必须边界满覆盖（禁止顶行/左列半 alpha 造成亮边毛边）；主窗关闭 DWM 圆角（`DWMWCP_DONOTROUND`）消除圆角外露亮底白楔形，`redesign/layout.rs::draw_main` 末尾自绘 1px 内描边；UI 密度下界 `UI_DENSITY_MIN=0.90`，`state/scale.rs::UI_FONT_SPECS` 是唯一字体规格表；GDI+ 文字 `GP_EM_RATIO=1.0`，`"Microsoft YaHei UI"` 经 `resolve_ui_face` 优先映射 Noto Sans SC Medium（<550）/Noto Sans SC Bold（≥550）、不可用回退雅黑；圆形扩散外圈叠 `glass/reveal_ring.rs` 柔和极光边缘光环带（512 项 7 色 Catmull-Rom 连续 LUT + 6 层宽钟形径向表，无离散彗星；圆边界 ±0.5px 线性抗锯齿，环带外整行 memcpy，`k` 小半径收紧防糊白，重定向不重置环相位/不叠环、禁止退回固定时长 `out_cubic` 造成变速）。
+- **内存**：隐藏/最小化只走 `memtrim::release_hidden`，恢复走 `restore_visible`；新增 ≥64KB 缓冲惰性创建并接入清理清单；任务栏缩略图保持系统实时 DWM 链路（Peek 排除属性清零、仅可见且未挂起时重挂 Acrylic）。
+- **交付**：改前 2~5 句方案；改后列文件清单/理由 + 实际验证结果；同步更新对应现行专题文档，并在 `开发速查/变更日志.md` 追加本轮记录（现行页不写日期流水账）；不在聊天贴大段源码。

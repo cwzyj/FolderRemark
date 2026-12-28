@@ -1,4 +1,7 @@
-use crate::*;
+use core::ffi::c_void;
+use core::ptr::{null, null_mut};
+use crate::consts::HKEY_CURRENT_USER;
+use crate::win32::{GetTickCount64, HKEY, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, wide};
 
 pub fn reg_key_exists(sub: &str) -> bool {
     let wsub = wide(sub);
@@ -28,8 +31,54 @@ pub fn reg_set_str(hk: HKEY, name: Option<&str>, value: &str) -> i32 {
     }
 }
 
-/// 读 HKCU 下的 DWORD 值；不存在或读取失败返回 None
+// DWORD 读缓存：本进程所有注册表写入走代次立即失效；外部进程写入最多 250ms 后重新读取。
+// 替代原每帧数十次 `RegGetValueW`（实测单次 CardFont 取值高达 62µs）。
+struct DwordSlot { sub: String, name: String, gen: u64, ms: u64, val: Option<u32> }
+thread_local! { static DWORD_CACHE: std::cell::RefCell<Vec<DwordSlot>> = const { std::cell::RefCell::new(Vec::new()) }; }
+static REG_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn reg_gen() -> u64 { REG_GEN.load(std::sync::atomic::Ordering::Relaxed) }
+fn bump_reg_gen() { REG_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+
+fn dword_slot_idx(sub: &str, name: &str) -> usize {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for b in sub.as_bytes().iter().chain(name.as_bytes()) { h ^= *b as u64; h = h.wrapping_mul(0x100_0000_01b3); }
+    (h as usize) & 127
+}
+
+fn cache_put_dword(sub: &str, name: &str, val: Option<u32>) {
+    let idx = dword_slot_idx(sub, name);
+    let now = unsafe { GetTickCount64() };
+    let gen = reg_gen();
+    DWORD_CACHE.with(|c| {
+        let mut v = c.borrow_mut();
+        if v.len() != 128 { v.clear(); v.resize_with(128, || DwordSlot { sub: String::new(), name: String::new(), gen: 0, ms: 0, val: None }); }
+        let e = &mut v[idx];
+        e.sub.clear(); e.sub.push_str(sub); e.name.clear(); e.name.push_str(name);
+        e.gen = gen; e.ms = now; e.val = val;
+    });
+}
+
+/// 读 HKCU 下的 DWORD 值；不存在或读取失败返回 None（带代次同步 + 250ms 兜底的读缓存）。
 pub fn reg_dword_get(sub: &str, name: &str) -> Option<u32> {
+    let idx = dword_slot_idx(sub, name);
+    let gen = reg_gen();
+    let now = unsafe { GetTickCount64() };
+    let hit = DWORD_CACHE.with(|c| {
+        let v = c.borrow();
+        if v.len() == 128 {
+            let e = &v[idx];
+            if e.gen == gen && e.name == name && e.sub == sub && now.wrapping_sub(e.ms) < 250 { return Some(e.val); }
+        }
+        None
+    });
+    if let Some(r) = hit { return r; }
+    let fresh = reg_dword_get_uncached(sub, name);
+    cache_put_dword(sub, name, fresh);
+    fresh
+}
+
+fn reg_dword_get_uncached(sub: &str, name: &str) -> Option<u32> {
     let wsub = wide(sub);
     let wn = wide(name);
     unsafe {
@@ -56,11 +105,13 @@ pub fn reg_dword_set(sub: &str, name: &str, value: u32) -> bool {
         }
         let rc = RegSetValueExW(hk, wn.as_ptr(), 0, 4 /*REG_DWORD*/, &value as *const u32 as *const u8, 4);
         RegCloseKey(hk);
+        if rc == 0 { cache_put_dword(sub, name, Some(value)); } else { bump_reg_gen(); }
         rc == 0
     }
 }
 
-pub fn reg_dword_delete(sub: &str, name: &str) -> bool {
+/// 删除指定键下的任意类型值（REG_SZ / REG_DWORD / REG_BINARY 通用）
+pub fn reg_value_delete(sub: &str, name: &str) -> bool {
     let wsub = wide(sub);
     let wn = wide(name);
     unsafe {
@@ -70,13 +121,13 @@ pub fn reg_dword_delete(sub: &str, name: &str) -> bool {
         }
         let rc = RegDeleteValueW(hk, wn.as_ptr());
         RegCloseKey(hk);
+        if rc == 0 { cache_put_dword(sub, name, None); } else { bump_reg_gen(); }
         rc == 0
     }
 }
 
-/// 内置「资源管理器悬停备注卡片」开关（自身设置缺省为开）
-pub fn note_card_on() -> bool {
-    reg_dword_get(SETTINGS_SUBKEY, REG_VALUE_NOTE_CARD) != Some(0)
+pub fn reg_dword_delete(sub: &str, name: &str) -> bool {
+    reg_value_delete(sub, name)
 }
 
 /// 读 HKCU 下 REG_SZ 值
@@ -114,19 +165,8 @@ pub fn reg_sz_set(sub: &str, name: &str, value: &str) -> bool {
         }
         let rc = reg_set_str(hk, Some(name), value);
         RegCloseKey(hk);
+        if rc == 0 { bump_reg_gen(); }
         rc == 0
-    }
-}
-
-/// 保存/删除备注后是否关闭窗口（自身设置缺省为开，保持原有行为）
-pub fn close_after_save_on() -> bool {
-    reg_dword_get(SETTINGS_SUBKEY, REG_VALUE_CLOSE_AFTER_SAVE) != Some(0)
-}
-
-pub fn hover_delay_ms() -> u32 {
-    match reg_dword_get(SETTINGS_SUBKEY, REG_VALUE_HOVER_DELAY) {
-        Some(v) if (HOVER_DELAY_MIN..=HOVER_DELAY_MAX).contains(&v) => v,
-        _ => HOVER_DELAY_DEFAULT,
     }
 }
 

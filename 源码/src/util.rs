@@ -1,4 +1,4 @@
-use crate::*;
+use crate::win32::{ExpandEnvironmentStringsW, wide};
 
 pub fn normalize_entry(s: &str) -> String {
     s.trim().trim_matches('"').trim_end_matches('\\').to_ascii_lowercase()

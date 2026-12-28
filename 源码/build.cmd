@@ -12,7 +12,6 @@ for /f "delims=" %%D in ('dir /b /ad /o-n "C:\Program Files (x86)\Windows Kits\1
   if not defined RC_EXE if exist "C:\Program Files (x86)\Windows Kits\10\bin\%%D\x64\rc.exe" set "RC_EXE=C:\Program Files (x86)\Windows Kits\10\bin\%%D\x64\rc.exe"
 )
 if defined RC_EXE goto :rc_found
-if exist "D:\Tools\msix-tools\bin\rc.exe" set "RC_EXE=D:\Tools\msix-tools\bin\rc.exe"
 if defined RC_EXE goto :rc_found
 goto :build_no_icon
 

@@ -1,8 +1,13 @@
-use crate::*;
+use core::ffi::c_void;
+use core::ptr::{null, null_mut};
+use crate::consts::{APP_VERSION, UPDATE_PKG_NAME, UPDATE_URL_DIRECT, UPDATE_URL_MIRROR, WM_APP_DESTROY, WM_APP_UPDATE, WM_APP_UPDATE_PACKAGE};
+use crate::shell::run_ps_hidden;
+use crate::state::State;
+use crate::win32::{CloseHandle, HWND, InvalidateRect, OpenProcess, PostMessageW, URLDownloadToFileW, WaitForSingleObject, wide};
 
 /// 把 "v1.3" / "1.3.0" 之类版本号解析为 (主, 次, 修订)，失败返回 None
 pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
-    let t = s.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
+    let t = s.trim().trim_start_matches(['v', 'V']);
     let t = t.split(|c: char| !c.is_ascii_digit() && c != '.').next().unwrap_or("");
     let mut it = t.split('.').filter(|x| !x.is_empty());
     let a = it.next()?.parse::<u32>().ok()?;

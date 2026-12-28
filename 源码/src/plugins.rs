@@ -1,4 +1,8 @@
-use crate::*;
+use core::ptr::null_mut;
+use crate::consts::{HINT_PLUGIN_NAME, HKEY_CURRENT_USER, PLUGINS_SUBKEY_ROOT};
+use crate::registry::{reg_dword_get, reg_dword_set, reg_sz_get, reg_sz_set};
+use crate::shell::{reg_run_delete, reg_run_get};
+use crate::win32::{HKEY, RegCloseKey, RegDeleteTreeW, RegEnumKeyExW, RegOpenKeyExW, wide};
 
 #[derive(Clone)]
 pub struct Plugin { pub name: String, pub path: String, pub on: bool, pub missing: bool }

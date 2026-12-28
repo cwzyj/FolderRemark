@@ -1,20 +1,31 @@
 // FolderRemark - 给 Windows 文件夹添加备注（写入 desktop.ini 的 InfoTip）
 // 纯 Rust + Win32 raw-dylib，无第三方依赖。按职责拆分为 src/ 下的独立模块。
 #![cfg_attr(not(test), windows_subsystem = "windows")]
-#![allow(non_snake_case, clippy::upper_case_acronyms, dead_code)]
+#![allow(non_snake_case, clippy::upper_case_acronyms)]
 
-pub use core::ffi::c_void;
-pub use core::ptr::{null, null_mut};
-pub use std::collections::HashMap;
-pub use std::sync::atomic::{AtomicBool, Ordering};
-pub use std::time::{Duration, Instant};
 
-pub mod actions;
+
+use crate::consts::APP_VERSION;
+use crate::ini::{dir_is_valid, get_folder_note, sanitize_note};
+use crate::mcp::run_mcp;
+use crate::noteindex::{next_undo_batch, note_apply, SRC_MANUAL};
+use crate::shell::{ctx_install_run, ctx_uninstall_run, install_menu, sync_explorer_infotip, uninstall_menu};
+use crate::ui_types::Mode;
+use crate::update::run_apply_update;
+use crate::win32::{attach_console, console_out, current_exe, ExpandEnvironmentStringsW, msgbox_err, wide};
+use crate::wnd::run_gui;
+mod hi_res_timer;
+pub mod actions_kernel;
+pub mod activefolder;
+pub mod appearance_ops;
+pub mod config;
 pub mod consts;
 pub mod draw_ui;
 pub mod editor;
 pub mod events;
+pub mod glass;
 pub mod hover;
+pub mod hover_cone;
 pub mod ini;
 pub mod mcp;
 pub mod plugins;
@@ -22,6 +33,7 @@ pub mod registry;
 pub mod shell;
 pub mod shortcuts;
 pub mod state;
+pub mod stepper;
 pub mod theme;
 pub mod ui_types;
 pub mod ui_widgets;
@@ -29,51 +41,28 @@ pub mod update;
 pub mod util;
 pub mod win32;
 pub mod wnd;
-pub mod pages;
+pub mod redesign;
 pub mod i18n;
 pub mod modcfg;
 pub mod noteindex;
+pub mod overview_data;
+mod overview_health;
+mod ease;
+pub mod overview_actions;
+pub mod memtrim;
+pub mod resize_sync;
 pub mod backup;
 pub mod pinboard;
 pub mod quickpick;
 pub mod bench;
+pub mod uiaudit;
+pub mod uiscale;
 
-pub use actions::*;
-pub use consts::*;
-pub use draw_ui::*;
-pub use editor::*;
-pub use events::*;
-pub use hover::*;
-pub use ini::*;
-pub use mcp::*;
-pub use plugins::*;
-pub use registry::*;
-pub use shell::*;
-pub use shortcuts::*;
-pub use state::*;
-pub use theme::*;
-pub use ui_types::*;
-pub use ui_widgets::*;
-pub use update::*;
-pub use util::*;
-pub use win32::*;
-pub use wnd::*;
-pub use i18n::*;
-pub use modcfg::*;
-pub use noteindex::*;
-pub use backup::*;
-pub use pinboard::*;
-pub use quickpick::*;
-pub use pages::overview::{draw_overview_page, layout_overview, overview_metrics, overview_search_box_client_rect, overview_query, overview_filtered_items, overview_selected_item, overview_export_menu, run_export_notes, overview_open_editor, sync_overview_search_box, BTN_OV_EXPORT_MENU};
-pub use pages::appearance::{apply_main_win_size, layout_appearance, draw_appearance_page, ap_selected_key, ap_keys_for_tab, mod_group_defaults};
-pub use pages::mcp::{draw_json_line_color, draw_mcp_page};
-pub use pages::shortcuts::draw_shortcuts_page;
-pub use pages::startup::draw_startup_page;
 
 pub fn print_help() {
     console_out(&format!("FolderRemark {} — 给 Windows 文件夹添加备注（写入 desktop.ini 的 InfoTip）\r\n\r\n", APP_VERSION));
     console_out("用法：\r\n");
-    console_out("  FolderRemark                      打开设置界面（常规 / 快捷键 / 启动与扩展 / AI 访问）\r\n");
+    console_out("  FolderRemark                      打开设置界面（常规 / 外观与卡片 / 交互与快捷键 / 系统与扩展 / AI 访问）\r\n");
     console_out("  FolderRemark \"<文件夹>\"           打开该文件夹的备注编辑小窗\r\n");
     console_out("  FolderRemark --set \"<文件夹>\" \"<备注>\"    写入/更新备注（备注传空字符串则删除）\r\n");
     console_out("  FolderRemark --view \"<文件夹>\"            读取备注\r\n");
@@ -124,7 +113,7 @@ pub fn expand_path_arg(a: &str) -> String {
     a.to_string()
 }
 
-pub fn main() {
+pub fn main() { 
     let args: Vec<String> = std::env::args_os().skip(1).map(|s| s.to_string_lossy().into_owned()).collect();
     let exe = current_exe();
     let exe_dir = std::path::Path::new(&exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -142,10 +131,15 @@ pub fn main() {
             attach_console();
             console_out(&format!("FolderRemark {}\r\n", APP_VERSION));
         }
+        "--ui-audit" => {
+            let out = args.get(1).cloned().unwrap_or_else(|| std::env::temp_dir().join("fr_ui_audit").to_string_lossy().into_owned());
+            std::env::set_var("FR_UI_AUDIT_DIR", &out);
+            run_gui(Mode::Config, String::new(), exe, exe_dir, true);
+        }
         "--bench" => {
-            bench::run_perf_bench();
-            // 报告已落盘，由内核直接结束进程，跳过 CRT atexit 与 GDI+ 退出清理互斥
-            unsafe { crate::win32::ExitProcess(0); }
+            let out = args.get(1).cloned().unwrap_or_else(|| std::env::temp_dir().join("fr_real_bench.json").to_string_lossy().into_owned());
+            std::env::set_var("FR_REAL_BENCH_OUT", &out);
+            run_gui(Mode::Config, String::new(), exe, exe_dir, true);
         }
         "--mcp" => {
             run_mcp();
@@ -239,4 +233,7 @@ pub fn main() {
 
 #[cfg(test)]
 mod tests;
+
+
+
 
