@@ -1,0 +1,45 @@
+name: meta-update
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/meta-update.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update repo metadata via GitHub API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          PATCH_CODE=$(curl -sS -o /tmp/patch.json -w '%{http_code}' -X PATCH \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/cwzyj/FolderRemark \
+            -d '{"description":"给 Windows 文件夹加备注的轻量工具：备注写入 desktop.ini，支持悬停预览、现代右键菜单、快捷编辑、MCP 与全自动更新。纯 Rust + Win32/GDI+，零第三方依赖。","homepage":"https://github.com/cwzyj/FolderRemark/releases/latest"}')
+          TOPICS_CODE=$(curl -sS -o /tmp/topics.json -w '%{http_code}' -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/cwzyj/FolderRemark/topics \
+            -d '{"names":["context-menu","desktop-ini","explorer","folder-notes","rust","win32","windows","windows-11","gdi-plus","win32-api","desktop-app","dark-mode","zero-dependencies","mcp","mcp-server"]}')
+          {
+            echo "patch_code=$PATCH_CODE"
+            echo "topics_code=$TOPICS_CODE"
+            echo "patch_body=$(head -c 600 /tmp/patch.json | tr '\n' ' ')"
+            echo "topics_body=$(head -c 600 /tmp/topics.json | tr '\n' ' ')"
+          } > meta_probe.txt
+          cat meta_probe.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add meta_probe.txt
+          git commit -m "chore: record metadata update probe result"
+          git push origin HEAD:main
